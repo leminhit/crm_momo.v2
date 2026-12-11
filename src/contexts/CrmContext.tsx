@@ -397,8 +397,11 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         const list = snapshot.docs.map((d) => mapTodoDoc(d.id, d.data()));
         list.sort((a, b) => {
           if (a.taskDate !== b.taskDate) return b.taskDate.localeCompare(a.taskDate);
-          const ca = a.createdAt ? a.createdAt.getTime() : Date.now();
-          const cb = b.createdAt ? b.createdAt.getTime() : Date.now();
+          const ca = a.createdAt ? a.createdAt.getTime() : Number.MAX_SAFE_INTEGER;
+          const cb = b.createdAt ? b.createdAt.getTime() : Number.MAX_SAFE_INTEGER;
+          const sa = typeof a.sortOrder === 'number' ? a.sortOrder : ca;
+          const sb = typeof b.sortOrder === 'number' ? b.sortOrder : cb;
+          if (sa !== sb) return sa - sb;
           return ca - cb;
         });
         setTodos(list);

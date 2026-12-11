@@ -128,6 +128,7 @@ export interface TodoItemRecord {
   completed: boolean;
   completedAt: string;
   movedToDate?: string;
+  sortOrder?: number;
   createdAt: Date | null;
   updatedAt: Date | null;
 }
@@ -142,6 +143,7 @@ export interface TodoItemFirestoreDoc {
   completed: boolean;
   completedAt: string;
   movedToDate?: string;
+  sortOrder?: number;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }

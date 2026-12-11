@@ -176,7 +176,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'workspaceId', 'ownerId', 'title', 'note',
-          'taskDate', 'completed', 'completedAt', 'movedToDate',
+          'taskDate', 'completed', 'completedAt', 'movedToDate', 'sortOrder',
           'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == todoId && isValidId(data.id)
@@ -188,6 +188,7 @@ service cloud.firestore {
         && data.completed is bool
         && data.completedAt is string && data.completedAt.size() <= 32
         && (!('movedToDate' in data) || (data.movedToDate is string && data.movedToDate.size() <= 32))
+        && (!('sortOrder' in data) || ((data.sortOrder is int || data.sortOrder is float) && data.sortOrder >= 0 && data.sortOrder <= 100000000000000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -401,9 +402,12 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'note', 'taskDate', 'completed', 'completedAt', 'movedToDate', 'updatedAt'
-          ]);
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'note', 'taskDate', 'completed', 'completedAt', 'movedToDate', 'sortOrder', 'updatedAt'
+            ])
+          );
         allow delete: if isValidId(workspaceId)
           && isValidId(todoId)
           && isWorkspaceMember(workspaceId)

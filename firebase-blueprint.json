@@ -449,6 +449,10 @@
           "type": "string",
           "maxLength": 32
         },
+        "sortOrder": {
+          "type": "number",
+          "description": "Optional numeric order index for custom task sorting within a day."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

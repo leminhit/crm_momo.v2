@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { addDays, differenceInCalendarDays, format, parseISO, subDays } from 'date-fns';
 import { vi } from 'date-fns/locale';
 import {
@@ -12,6 +12,7 @@ import {
   Edit3,
   FileText,
   Forward,
+  GripVertical,
   Plus,
   RotateCcw,
   Search,
@@ -29,6 +30,7 @@ import {
   carryOverTodosToDate,
   createTodoItem,
   deleteTodoItem,
+  reorderTodoItems,
   toggleTodoCompleted,
   updateTodoItem,
 } from '../lib/crm-service';
@@ -103,6 +105,26 @@ export function TodosPage() {
   // "Tất cả" mode search & status filter
   const [searchQuery, setSearchQuery] = useState('');
   const [allFilter, setAllFilter] = useState<AllStatusFilter>('all');
+
+  // Drag-to-reorder state (pointer + keyboard)
+  const [draggingState, setDraggingState] = useState<{
+    id: string;
+    scopeKey: string;
+    orderedIds: string[];
+    initialIds: string[];
+  } | null>(null);
+  const [pendingOrderByScope, setPendingOrderByScope] = useState<
+    Record<string, string[]>
+  >({});
+  const draggingRef = useRef<{
+    id: string;
+    scopeKey: string;
+    orderedIds: string[];
+    initialIds: string[];
+  } | null>(null);
+  const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const todosRef = useRef<TodoItemRecord[]>(todos);
+  todosRef.current = todos;
 
   // Auto-rollover when passing midnight or returning to the browser tab on a new day
   useEffect(() => {
@@ -385,10 +407,187 @@ export function TodosPage() {
     }));
   };
 
-  const renderTodoRow = (item: TodoItemRecord) => {
+  const commitReorderedIds = useCallback(
+    async (scopeKey: string, orderedIds: string[]) => {
+      const lookup = new Map(todosRef.current.map((t) => [t.id, t]));
+      const orderedRecords = orderedIds
+        .map((id) => lookup.get(id))
+        .filter((t): t is TodoItemRecord => Boolean(t));
+      if (orderedRecords.length < 2) return;
+
+      setPendingOrderByScope((prev) => ({
+        ...prev,
+        [scopeKey]: orderedIds,
+      }));
+      try {
+        const ready = await ensureWorkspaceReady();
+        const wsId = workspace?.id || ready.workspaceId;
+        await reorderTodoItems(wsId, orderedRecords);
+      } catch {
+        toast.error('Không thể lưu thứ tự mới.');
+      } finally {
+        setPendingOrderByScope((prev) => {
+          const next = { ...prev };
+          delete next[scopeKey];
+          return next;
+        });
+      }
+    },
+    [ensureWorkspaceReady, workspace]
+  );
+
+  const applyOrderOverride = useCallback(
+    (list: TodoItemRecord[], scopeKey: string): TodoItemRecord[] => {
+      const overrideIds =
+        draggingState?.scopeKey === scopeKey
+          ? draggingState.orderedIds
+          : pendingOrderByScope[scopeKey];
+      if (!overrideIds || overrideIds.length === 0) return list;
+
+      const byId = new Map(list.map((t) => [t.id, t]));
+      const ordered: TodoItemRecord[] = [];
+      for (const id of overrideIds) {
+        const match = byId.get(id);
+        if (match) {
+          ordered.push(match);
+          byId.delete(id);
+        }
+      }
+      for (const leftover of byId.values()) {
+        ordered.push(leftover);
+      }
+      return ordered;
+    },
+    [draggingState, pendingOrderByScope]
+  );
+
+  const handleGripPointerDown = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    item: TodoItemRecord,
+    scopeKey: string,
+    currentList: TodoItemRecord[]
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const initialIds = currentList.map((t) => t.id);
+    if (initialIds.length < 2) return;
+
+    e.preventDefault();
+    const initialDrag = {
+      id: item.id,
+      scopeKey,
+      orderedIds: initialIds,
+      initialIds,
+    };
+    draggingRef.current = initialDrag;
+    setDraggingState(initialDrag);
+    document.body.style.userSelect = 'none';
+
+    const handlePointerMove = (moveEvent: PointerEvent) => {
+      const current = draggingRef.current;
+      if (!current) return;
+
+      const currentIndex = current.orderedIds.indexOf(current.id);
+      if (currentIndex === -1) return;
+
+      let targetIndex = currentIndex;
+      if (currentIndex > 0) {
+        const aboveId = current.orderedIds[currentIndex - 1];
+        const aboveEl = rowRefs.current.get(`${current.scopeKey}:${aboveId}`);
+        if (aboveEl) {
+          const rect = aboveEl.getBoundingClientRect();
+          if (moveEvent.clientY < rect.top + rect.height * 0.45) {
+            targetIndex = currentIndex - 1;
+          }
+        }
+      }
+      if (targetIndex === currentIndex && currentIndex < current.orderedIds.length - 1) {
+        const belowId = current.orderedIds[currentIndex + 1];
+        const belowEl = rowRefs.current.get(`${current.scopeKey}:${belowId}`);
+        if (belowEl) {
+          const rect = belowEl.getBoundingClientRect();
+          if (moveEvent.clientY > rect.top + rect.height * 0.55) {
+            targetIndex = currentIndex + 1;
+          }
+        }
+      }
+
+      if (targetIndex !== currentIndex) {
+        const nextIds = [...current.orderedIds];
+        const [moved] = nextIds.splice(currentIndex, 1);
+        nextIds.splice(targetIndex, 0, moved);
+        const updated = { ...current, orderedIds: nextIds };
+        draggingRef.current = updated;
+        setDraggingState(updated);
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+      document.body.style.userSelect = '';
+    };
+
+    const handlePointerUp = () => {
+      cleanup();
+      const finished = draggingRef.current;
+      draggingRef.current = null;
+      setDraggingState(null);
+      if (!finished) return;
+
+      const changed = finished.orderedIds.some(
+        (id, idx) => id !== finished.initialIds[idx]
+      );
+      if (changed) {
+        void commitReorderedIds(finished.scopeKey, finished.orderedIds);
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+  };
+
+  const handleGripKeyDown = (
+    e: React.KeyboardEvent<HTMLButtonElement>,
+    item: TodoItemRecord,
+    scopeKey: string,
+    currentList: TodoItemRecord[]
+  ) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    const ids = currentList.map((t) => t.id);
+    const idx = ids.indexOf(item.id);
+    if (idx === -1) return;
+    const targetIdx = e.key === 'ArrowUp' ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= ids.length) return;
+
+    e.preventDefault();
+    const nextIds = [...ids];
+    const [moved] = nextIds.splice(idx, 1);
+    nextIds.splice(targetIdx, 0, moved);
+    void commitReorderedIds(scopeKey, nextIds);
+  };
+
+  useEffect(() => {
+    return () => {
+      document.body.style.userSelect = '';
+    };
+  }, []);
+
+  const renderTodoRow = (
+    item: TodoItemRecord,
+    reorderCtx?: { scopeKey: string; list: TodoItemRecord[] }
+  ) => {
     const isEditing = editingId === item.id;
     const isBusy = Boolean(togglingIds[item.id]);
     const isMoved = Boolean(item.movedToDate) && !item.completed;
+    const canReorder = Boolean(reorderCtx && reorderCtx.list.length > 1 && !item.completed && !isMoved);
+    const isDraggingThis =
+      draggingState?.id === item.id &&
+      draggingState?.scopeKey === reorderCtx?.scopeKey;
+    const isAnyDraggingInScope =
+      Boolean(reorderCtx && draggingState?.scopeKey === reorderCtx.scopeKey);
+    const rowRefKey = reorderCtx ? `${reorderCtx.scopeKey}:${item.id}` : item.id;
 
     if (isEditing) {
       return (
@@ -449,8 +648,39 @@ export function TodosPage() {
     return (
       <div
         key={item.id}
-        className="group flex items-start gap-2.5 sm:gap-3 px-3 sm:px-5 py-3 hover:bg-muted/25 transition-colors"
+        ref={(el) => {
+          if (el) rowRefs.current.set(rowRefKey, el);
+          else rowRefs.current.delete(rowRefKey);
+        }}
+        className={`group flex items-start gap-2 sm:gap-2.5 px-2.5 sm:px-4 py-3 transition-colors ${
+          isDraggingThis
+            ? 'relative z-10 bg-card shadow-md ring-1 ring-primary/40'
+            : isAnyDraggingInScope
+              ? 'opacity-80'
+              : 'hover:bg-muted/25'
+        }`}
       >
+        {canReorder && reorderCtx && (
+          <button
+            type="button"
+            onPointerDown={(e) =>
+              handleGripPointerDown(e, item, reorderCtx.scopeKey, reorderCtx.list)
+            }
+            onKeyDown={(e) =>
+              handleGripKeyDown(e, item, reorderCtx.scopeKey, reorderCtx.list)
+            }
+            title="Kéo để sắp xếp thứ tự"
+            aria-label={`Kéo để sắp xếp thứ tự: ${item.title}`}
+            className={`flex h-11 w-7 sm:h-9 sm:w-6 shrink-0 items-center justify-center rounded-md touch-none transition-opacity cursor-grab active:cursor-grabbing ${
+              isDraggingThis
+                ? 'opacity-100 text-primary bg-primary/10'
+                : 'opacity-45 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-foreground hover:bg-muted'
+            }`}
+          >
+            <GripVertical className="h-4 w-4" />
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => handleToggleDone(item)}
@@ -460,7 +690,9 @@ export function TodosPage() {
               ? `Đánh dấu chưa xong: ${item.title}`
               : `Đánh dấu đã xong: ${item.title}`
           }
-          className="flex h-11 w-11 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg hover:bg-muted transition-colors cursor-pointer -ml-1.5 sm:ml-0"
+          className={`flex h-11 w-11 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg hover:bg-muted transition-colors cursor-pointer ${
+            canReorder ? '' : '-ml-1 sm:ml-0'
+          }`}
         >
           <span
             className={`flex h-5 w-5 items-center justify-center rounded-md border transition-colors ${
@@ -892,7 +1124,16 @@ export function TodosPage() {
               </div>
             ) : (
               <div className="divide-y divide-border">
-                {dailyBuckets.active.map((item) => renderTodoRow(item))}
+                {(() => {
+                  const scopeKey = `daily:${selectedDate}`;
+                  const orderedActive = applyOrderOverride(
+                    dailyBuckets.active,
+                    scopeKey
+                  );
+                  return orderedActive.map((item) =>
+                    renderTodoRow(item, { scopeKey, list: orderedActive })
+                  );
+                })()}
                 {dailyBuckets.moved.map((item) => renderTodoRow(item))}
               </div>
             )}
@@ -1034,7 +1275,22 @@ export function TodosPage() {
 
                     {(group.active.length > 0 || group.moved.length > 0) && (
                       <div className="divide-y divide-border">
-                        {group.active.map((item) => renderTodoRow(item))}
+                        {(() => {
+                          const canDragInAll =
+                            !searchQuery.trim() && allFilter !== 'completed';
+                          const scopeKey = `all:${group.date}`;
+                          const orderedActive = canDragInAll
+                            ? applyOrderOverride(group.active, scopeKey)
+                            : group.active;
+                          return orderedActive.map((item) =>
+                            renderTodoRow(
+                              item,
+                              canDragInAll
+                                ? { scopeKey, list: orderedActive }
+                                : undefined
+                            )
+                          );
+                        })()}
                         {group.moved.map((item) => renderTodoRow(item))}
                       </div>
                     )}

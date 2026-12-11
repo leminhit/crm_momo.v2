@@ -135,6 +135,10 @@ export function mapTodoDoc(id: string, data: Record<string, unknown>): TodoItemR
       typeof data.movedToDate === 'string' && data.movedToDate.trim()
         ? data.movedToDate.trim()
         : undefined,
+    sortOrder:
+      typeof data.sortOrder === 'number' && Number.isFinite(data.sortOrder)
+        ? data.sortOrder
+        : undefined,
     createdAt: toDateOrNull(data.createdAt),
     updatedAt: toDateOrNull(data.updatedAt),
   };
@@ -1282,6 +1286,7 @@ export async function createTodoItem(
       taskDate: cleanDate,
       completed: false,
       completedAt: '',
+      sortOrder: Date.now(),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1362,7 +1367,9 @@ export async function carryOverTodosToDate(
   for (let i = 0; i < eligible.length; i += chunkSize) {
     const slice = eligible.slice(i, i + chunkSize);
     const batch = writeBatch(db);
-    for (const item of slice) {
+    const baseSortOrder = Date.now();
+    for (let idx = 0; idx < slice.length; idx += 1) {
+      const item = slice[idx];
       const newTodoId = generateFirestoreId('todo');
       batch.set(doc(db, 'workspaces', workspaceId, 'todos', newTodoId), {
         id: newTodoId,
@@ -1373,6 +1380,7 @@ export async function carryOverTodosToDate(
         taskDate: cleanTargetDate,
         completed: false,
         completedAt: '',
+        sortOrder: baseSortOrder + i + idx,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1393,6 +1401,38 @@ export async function carryOverTodosToDate(
   }
 
   return eligible.length;
+}
+
+export async function reorderTodoItems(
+  workspaceId: string,
+  orderedTodos: TodoItemRecord[]
+): Promise<void> {
+  const updates = orderedTodos
+    .map((item, index) => ({ id: item.id, nextOrder: index, prevOrder: item.sortOrder }))
+    .filter((entry) => entry.prevOrder !== entry.nextOrder);
+
+  if (updates.length === 0) return;
+
+  const chunkSize = 400;
+  for (let i = 0; i < updates.length; i += chunkSize) {
+    const slice = updates.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    for (const entry of slice) {
+      batch.update(doc(db, 'workspaces', workspaceId, 'todos', entry.id), {
+        sortOrder: entry.nextOrder,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `workspaces/${workspaceId}/todos`
+      );
+    }
+  }
 }
 
 export interface CrmBackupBundle {
