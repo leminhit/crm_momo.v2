@@ -118,6 +118,34 @@ export interface CustomerNoteRecord {
   createdAt: Date | null;
 }
 
+export interface TodoItemRecord {
+  id: string;
+  workspaceId: string;
+  ownerId: string;
+  title: string;
+  note: string;
+  taskDate: string;
+  completed: boolean;
+  completedAt: string;
+  movedToDate?: string;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+}
+
+export interface TodoItemFirestoreDoc {
+  id: string;
+  workspaceId: string;
+  ownerId: string;
+  title: string;
+  note: string;
+  taskDate: string;
+  completed: boolean;
+  completedAt: string;
+  movedToDate?: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
 export interface WorkspaceRecord {
   id: string;
   name: string;

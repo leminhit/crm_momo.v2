@@ -26,6 +26,9 @@ export const CRM_LIMITS = {
   ORDER_NOTE_MAX: 1000,
   NOTE_CONTENT_MAX: 3000,
   WORKSPACE_NAME_MAX: 100,
+  TODO_TITLE_MAX: 200,
+  TODO_NOTE_MAX: 1000,
+  TODO_DATE_MAX: 32,
 } as const;
 
 export const phoneEntrySchema = z.object({
@@ -176,6 +179,25 @@ export const orderFormSchema = z.object({
 });
 
 export type OrderFormValues = z.infer<typeof orderFormSchema>;
+
+export const todoFormSchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(1, 'Vui lòng nhập nội dung việc cần làm')
+    .max(CRM_LIMITS.TODO_TITLE_MAX, `Tối đa ${CRM_LIMITS.TODO_TITLE_MAX} ký tự`),
+  note: z
+    .string()
+    .trim()
+    .max(CRM_LIMITS.TODO_NOTE_MAX, `Ghi chú tối đa ${CRM_LIMITS.TODO_NOTE_MAX} ký tự`)
+    .default(''),
+  taskDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày không hợp lệ'),
+});
+
+export type TodoFormValues = z.infer<typeof todoFormSchema>;
 
 export function parseTagsString(raw: string): string[] {
   return raw

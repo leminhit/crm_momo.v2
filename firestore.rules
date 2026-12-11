@@ -169,6 +169,29 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidTodo(data, workspaceId, todoId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'ownerId', 'title', 'note',
+          'taskDate', 'completed', 'completedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerId', 'title', 'note',
+          'taskDate', 'completed', 'completedAt', 'movedToDate',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == todoId && isValidId(data.id)
+        && data.workspaceId is string && data.workspaceId == workspaceId && isValidId(data.workspaceId)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.note is string && data.note.size() <= 1000
+        && data.taskDate is string && data.taskDate.size() == 10 && data.taskDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.completed is bool
+        && data.completedAt is string && data.completedAt.size() <= 32
+        && (!('movedToDate' in data) || (data.movedToDate is string && data.movedToDate.size() <= 32))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. Users (Strict PII Isolation)
@@ -348,6 +371,41 @@ service cloud.firestore {
           ]);
         allow delete: if isValidId(workspaceId)
           && isValidId(orderId)
+          && isWorkspaceMember(workspaceId)
+          && (existing().ownerId == request.auth.uid || isWorkspaceOwnerOrAdmin(workspaceId));
+      }
+
+      // 2e. Daily Calendar-Flip Todo List Items
+      match /todos/{todoId} {
+        allow get: if isValidId(workspaceId)
+          && isValidId(todoId)
+          && isWorkspaceMember(workspaceId)
+          && (resource == null || existing().ownerId == request.auth.uid || isWorkspaceOwnerOrAdmin(workspaceId));
+        allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(workspaceId)
+          && isValidId(todoId)
+          && isVerifiedUser()
+          && isValidTodo(incoming(), workspaceId, todoId)
+          && isWorkspaceMember(workspaceId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId)
+          && isValidId(todoId)
+          && isVerifiedUser()
+          && isValidTodo(incoming(), workspaceId, todoId)
+          && isWorkspaceMember(workspaceId)
+          && (existing().ownerId == request.auth.uid || isWorkspaceOwnerOrAdmin(workspaceId))
+          && incoming().id == existing().id
+          && incoming().workspaceId == existing().workspaceId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'note', 'taskDate', 'completed', 'completedAt', 'movedToDate', 'updatedAt'
+          ]);
+        allow delete: if isValidId(workspaceId)
+          && isValidId(todoId)
           && isWorkspaceMember(workspaceId)
           && (existing().ownerId == request.auth.uid || isWorkspaceOwnerOrAdmin(workspaceId));
       }

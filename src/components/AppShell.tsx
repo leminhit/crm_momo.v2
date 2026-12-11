@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import {
   Banknote,
   CalendarClock,
+  CheckSquare,
   LayoutDashboard,
   Moon,
   Plus,
@@ -26,6 +27,7 @@ const loadCustomersPage = () => import('../pages/CustomersPage');
 const loadOrdersPage = () => import('../pages/OrdersPage');
 const loadPayrollPage = () => import('../pages/PayrollPage');
 const loadFollowUpsPage = () => import('../pages/FollowUpsPage');
+const loadTodosPage = () => import('../pages/TodosPage');
 const loadSettingsPage = () => import('../pages/SettingsPage');
 const loadCustomerDetailDrawer = () => import('./CustomerDetailDrawer');
 
@@ -40,6 +42,9 @@ const PayrollPage = lazy(() =>
 );
 const FollowUpsPage = lazy(() =>
   loadFollowUpsPage().then((m) => ({ default: m.FollowUpsPage }))
+);
+const TodosPage = lazy(() =>
+  loadTodosPage().then((m) => ({ default: m.TodosPage }))
 );
 const SettingsPage = lazy(() =>
   loadSettingsPage().then((m) => ({ default: m.SettingsPage }))
@@ -67,6 +72,7 @@ const NAV_ITEMS = [
   { to: '/orders', label: 'Đơn hàng', icon: ShoppingBag, end: false },
   { to: '/payroll', label: 'Bảng lương', icon: Banknote, end: false },
   { to: '/follow-ups', label: 'Chăm sóc', icon: CalendarClock, end: false },
+  { to: '/todos', label: 'Việc cần làm', icon: CheckSquare, end: false },
   { to: '/settings', label: 'Cài đặt', icon: Settings, end: false },
 ];
 
@@ -76,6 +82,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/orders': 'Quản lý đơn hàng',
   '/payroll': 'Bảng lương & Hoa hồng',
   '/follow-ups': 'Lịch hẹn & Chăm sóc',
+  '/todos': 'Việc cần làm theo ngày',
   '/settings': 'Cài đặt & Dữ liệu',
 };
 
@@ -115,6 +122,7 @@ export function AppShell() {
       void loadCustomersPage();
       void loadOrdersPage();
       void loadPayrollPage();
+      void loadTodosPage();
       void loadCustomerDetailDrawer();
     };
 
@@ -242,18 +250,36 @@ export function AppShell() {
             </Button>
 
             <NavLink
+              to="/todos"
+              className={({ isActive }) =>
+                `md:hidden inline-flex h-10 items-center gap-1 rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors ${
+                  isActive
+                    ? 'bg-primary/10 text-primary'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                }`
+              }
+              aria-label="Việc cần làm"
+              title="Việc cần làm"
+            >
+              <CheckSquare className="h-4 w-4 shrink-0" />
+              <span className="hidden min-[380px]:inline">Việc làm</span>
+            </NavLink>
+
+            <NavLink
               to="/orders"
               className={({ isActive }) =>
-                `md:hidden inline-flex h-10 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                `md:hidden inline-flex h-10 items-center gap-1 rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors ${
                   isActive
                     ? 'bg-primary/10 text-primary'
                     : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                 }`
               }
               aria-label="Đơn hàng"
+              title="Đơn hàng"
             >
               <ShoppingBag className="h-4 w-4 shrink-0" />
-              <span>Đơn hàng</span>
+              <span className="hidden min-[430px]:inline">Đơn hàng</span>
+              <span className="min-[430px]:hidden">Đơn</span>
             </NavLink>
 
             <NavLink
@@ -323,6 +349,7 @@ export function AppShell() {
                 path="/follow-ups"
                 element={<FollowUpsPage onSelectCustomer={handleSelectCustomer} />}
               />
+              <Route path="/todos" element={<TodosPage />} />
               <Route path="/data" element={<Navigate to="/settings" replace />} />
               <Route path="/settings" element={<SettingsPage />} />
             </Routes>

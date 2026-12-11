@@ -21,6 +21,7 @@ import {
   getSkippedBackfillCustomerIds,
   mapCustomerDoc,
   mapOrderDoc,
+  mapTodoDoc,
 } from '../lib/crm-service';
 import {
   compareCustomersByCreatedDate,
@@ -29,6 +30,7 @@ import {
 import type {
   CustomerRecord,
   OrderRecord,
+  TodoItemRecord,
   UserProfileRecord,
   WorkspaceRecord,
 } from '../types/crm';
@@ -107,6 +109,7 @@ interface CrmContextValue {
   workspace: WorkspaceRecord | null;
   customers: CustomerRecord[];
   orders: OrderRecord[];
+  todos: TodoItemRecord[];
   loadingAuth: boolean;
   loadingData: boolean;
   signingIn: boolean;
@@ -133,6 +136,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
   );
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [todos, setTodos] = useState<TodoItemRecord[]>([]);
   const [loadingAuth, setLoadingAuth] = useState<boolean>(!initialHintRef.current);
   const [loadingData, setLoadingData] = useState<boolean>(Boolean(initialHintRef.current));
   const [signingIn, setSigningIn] = useState(false);
@@ -170,6 +174,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         setWorkspace(null);
         setCustomers([]);
         setOrders([]);
+        setTodos([]);
         workspaceReadyPromiseRef.current = null;
         backfillRanSessionRef.current = null;
         setLoadingAuth(false);
@@ -380,10 +385,38 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       }
     );
 
+    const todosPath = `workspaces/${activeWorkspaceId}/todos`;
+    const todosQuery = query(
+      collection(db, 'workspaces', activeWorkspaceId, 'todos'),
+      where('ownerId', '==', activeUserId)
+    );
+
+    const unsubTodos = onSnapshot(
+      todosQuery,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => mapTodoDoc(d.id, d.data()));
+        list.sort((a, b) => {
+          if (a.taskDate !== b.taskDate) return b.taskDate.localeCompare(a.taskDate);
+          const ca = a.createdAt ? a.createdAt.getTime() : Date.now();
+          const cb = b.createdAt ? b.createdAt.getTime() : Date.now();
+          return ca - cb;
+        });
+        setTodos(list);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, todosPath);
+        } catch (wrapped) {
+          setFatalError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        }
+      }
+    );
+
     return () => {
       cancelled = true;
       unsubCustomers();
       unsubOrders();
+      unsubTodos();
     };
   }, [activeUserId, activeWorkspaceId]);
 
@@ -469,6 +502,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         workspace,
         customers,
         orders,
+        todos,
         loadingAuth,
         loadingData,
         signingIn,

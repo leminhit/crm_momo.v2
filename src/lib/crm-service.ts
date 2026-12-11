@@ -30,6 +30,7 @@ import type {
   NoteInteractionType,
   OrderRecord,
   PhoneEntry,
+  TodoItemRecord,
   UserProfileRecord,
   WorkspaceRecord,
 } from '../types/crm';
@@ -115,6 +116,25 @@ export function mapOrderDoc(id: string, data: Record<string, unknown>): OrderRec
       typeof data.machineCount === 'number' && Number.isFinite(data.machineCount)
         ? Math.max(1, Math.floor(data.machineCount))
         : 1,
+    createdAt: toDateOrNull(data.createdAt),
+    updatedAt: toDateOrNull(data.updatedAt),
+  };
+}
+
+export function mapTodoDoc(id: string, data: Record<string, unknown>): TodoItemRecord {
+  return {
+    id,
+    workspaceId: String(data.workspaceId ?? ''),
+    ownerId: String(data.ownerId ?? ''),
+    title: String(data.title ?? ''),
+    note: String(data.note ?? ''),
+    taskDate: String(data.taskDate ?? ''),
+    completed: Boolean(data.completed),
+    completedAt: typeof data.completedAt === 'string' ? data.completedAt : '',
+    movedToDate:
+      typeof data.movedToDate === 'string' && data.movedToDate.trim()
+        ? data.movedToDate.trim()
+        : undefined,
     createdAt: toDateOrNull(data.createdAt),
     updatedAt: toDateOrNull(data.updatedAt),
   };
@@ -1224,6 +1244,155 @@ export async function deleteOrder(
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+export interface TodoInputPayload {
+  title: string;
+  note?: string;
+  taskDate: string;
+}
+
+function normalizeTodoDate(rawDate: string): string {
+  const clean = rawDate.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean;
+  return getTodayDateString();
+}
+
+export async function createTodoItem(
+  workspaceId: string,
+  ownerId: string,
+  input: TodoInputPayload
+): Promise<string> {
+  const todoId = generateFirestoreId('todo');
+  const path = `workspaces/${workspaceId}/todos/${todoId}`;
+  const cleanTitle = input.title.trim().slice(0, CRM_LIMITS.TODO_TITLE_MAX);
+  if (!cleanTitle) {
+    throw new Error('Nội dung công việc không được để trống.');
+  }
+  const cleanNote = (input.note ?? '').trim().slice(0, CRM_LIMITS.TODO_NOTE_MAX);
+  const cleanDate = normalizeTodoDate(input.taskDate);
+
+  try {
+    await setDoc(doc(db, 'workspaces', workspaceId, 'todos', todoId), {
+      id: todoId,
+      workspaceId,
+      ownerId,
+      title: cleanTitle,
+      note: cleanNote,
+      taskDate: cleanDate,
+      completed: false,
+      completedAt: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return todoId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateTodoItem(
+  workspaceId: string,
+  todoId: string,
+  input: TodoInputPayload
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/todos/${todoId}`;
+  const cleanTitle = input.title.trim().slice(0, CRM_LIMITS.TODO_TITLE_MAX);
+  if (!cleanTitle) {
+    throw new Error('Nội dung công việc không được để trống.');
+  }
+  const cleanNote = (input.note ?? '').trim().slice(0, CRM_LIMITS.TODO_NOTE_MAX);
+  const cleanDate = normalizeTodoDate(input.taskDate);
+
+  try {
+    await updateDoc(doc(db, 'workspaces', workspaceId, 'todos', todoId), {
+      title: cleanTitle,
+      note: cleanNote,
+      taskDate: cleanDate,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function toggleTodoCompleted(
+  workspaceId: string,
+  todoId: string,
+  completed: boolean
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/todos/${todoId}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', workspaceId, 'todos', todoId), {
+      completed,
+      completedAt: completed ? new Date().toISOString().slice(0, 32) : '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteTodoItem(
+  workspaceId: string,
+  todoId: string
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/todos/${todoId}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', workspaceId, 'todos', todoId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function carryOverTodosToDate(
+  workspaceId: string,
+  ownerId: string,
+  todosToCarry: TodoItemRecord[],
+  targetDate: string
+): Promise<number> {
+  const cleanTargetDate = normalizeTodoDate(targetDate);
+  const eligible = todosToCarry.filter(
+    (t) => !t.completed && !t.movedToDate && t.taskDate !== cleanTargetDate
+  );
+  if (eligible.length === 0) return 0;
+
+  // Each item takes 2 writes (create new + mark old movedToDate), chunk safely under 500 ops
+  const chunkSize = 200;
+  for (let i = 0; i < eligible.length; i += chunkSize) {
+    const slice = eligible.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    for (const item of slice) {
+      const newTodoId = generateFirestoreId('todo');
+      batch.set(doc(db, 'workspaces', workspaceId, 'todos', newTodoId), {
+        id: newTodoId,
+        workspaceId,
+        ownerId,
+        title: item.title.trim().slice(0, CRM_LIMITS.TODO_TITLE_MAX) || 'Việc cần làm',
+        note: item.note.trim().slice(0, CRM_LIMITS.TODO_NOTE_MAX),
+        taskDate: cleanTargetDate,
+        completed: false,
+        completedAt: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'workspaces', workspaceId, 'todos', item.id), {
+        movedToDate: cleanTargetDate,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.WRITE,
+        `workspaces/${workspaceId}/todos`
+      );
+    }
+  }
+
+  return eligible.length;
 }
 
 export interface CrmBackupBundle {
